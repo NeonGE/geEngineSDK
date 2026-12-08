@@ -6,7 +6,11 @@ set(GE_ASSIMP_GIT_REPO "https://github.com/assimp/assimp.git" CACHE STRING "")
 set(GE_ASSIMP_GIT_TAG  "v6.0.4" CACHE STRING "")
 
 function(_ge_assimp_get_msvc_toolset_suffix outVar)
-  if(MSVC_VERSION GREATER_EQUAL 1950)
+  # Assimp names its MSVC binaries "vc${MSVC_TOOLSET_VERSION}" (e.g. vc143 for
+  # every VS 2022 compiler, including 19.4x), so use the same value when set.
+  if(MSVC_TOOLSET_VERSION)
+    set(${outVar} "vc${MSVC_TOOLSET_VERSION}" PARENT_SCOPE)
+  elseif(MSVC_VERSION GREATER_EQUAL 1950)
     set(${outVar} "vc145" PARENT_SCOPE)
   elseif(MSVC_VERSION GREATER_EQUAL 1940)
     set(${outVar} "vc144" PARENT_SCOPE)
@@ -103,6 +107,22 @@ function(ge_setup_assimp)
   file(MAKE_DIRECTORY "${_ge_assimp_bin_dir}")
   file(MAKE_DIRECTORY "${_ge_assimp_lib_dir}")
 
+  if(GE_ASSIMP_SHARED)
+    add_library(ge_assimp SHARED IMPORTED GLOBAL)
+  else()
+    add_library(ge_assimp STATIC IMPORTED GLOBAL)
+  endif()
+
+  _ge_assimp_configure_imported_locations(ge_assimp "${_ge_assimp_lib_dir}" "${_ge_assimp_bin_dir}")
+
+  # Ninja must know that assimp_ep produces the imported files, otherwise it
+  # stops with "missing and no known rule to make it" before building anything.
+  get_target_property(_ge_assimp_byproducts ge_assimp IMPORTED_LOCATION_RELEASE)
+  if(WIN32 AND GE_ASSIMP_SHARED)
+    get_target_property(_ge_assimp_implib ge_assimp IMPORTED_IMPLIB_RELEASE)
+    list(APPEND _ge_assimp_byproducts "${_ge_assimp_implib}")
+  endif()
+
   ExternalProject_Add(assimp_ep
     PREFIX              "${_ge_assimp_prefix}"
     GIT_REPOSITORY      "${GE_ASSIMP_GIT_REPO}"
@@ -112,6 +132,7 @@ function(ge_setup_assimp)
 
     CMAKE_ARGS
       -DCMAKE_INSTALL_PREFIX=<INSTALL_DIR>
+      -DCMAKE_BUILD_TYPE=Release
       -DBUILD_SHARED_LIBS=$<IF:$<BOOL:${GE_ASSIMP_SHARED}>,ON,OFF>
       -DASSIMP_INSTALL=ON
       -DASSIMP_BUILD_ZLIB=ON
@@ -136,17 +157,11 @@ function(ge_setup_assimp)
       ${CMAKE_COMMAND} --build <BINARY_DIR> --target install --config Release
 
     INSTALL_DIR "${_ge_assimp_install}"
+
+    BUILD_BYPRODUCTS ${_ge_assimp_byproducts}
   )
 
-  if(GE_ASSIMP_SHARED)
-    add_library(ge_assimp SHARED IMPORTED GLOBAL)
-  else()
-    add_library(ge_assimp STATIC IMPORTED GLOBAL)
-  endif()
-
   add_dependencies(ge_assimp assimp_ep)
-
-  _ge_assimp_configure_imported_locations(ge_assimp "${_ge_assimp_lib_dir}" "${_ge_assimp_bin_dir}")
 
   set_target_properties(ge_assimp PROPERTIES
     INTERFACE_INCLUDE_DIRECTORIES "${_ge_assimp_install}/include"
